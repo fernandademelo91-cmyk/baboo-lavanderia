@@ -597,15 +597,43 @@
 (function(){
   // Horário: Seg–Sex 08:30–17:30, horário de São Paulo (America/Sao_Paulo)
   var OPEN_MIN = 8*60+30, CLOSE_MIN = 17*60+30;
+  // Horários especiais de fim de ano (null = fechado o dia todo)
+  var SPECIAL = {
+    '2026-12-24':[OPEN_MIN,13*60],
+    '2026-12-25':null,
+    '2026-12-31':[OPEN_MIN,13*60],
+    '2027-01-01':null
+  };
+  function pad(n){return (n<10?'0':'')+n;}
+  function dateKey(y,mo,d){return y+'-'+pad(mo)+'-'+pad(d);}
+  // Horário de um dia qualquer: [abre, fecha] em minutos, ou null se fechado
+  function scheduleFor(y,mo,d){
+    var key=dateKey(y,mo,d);
+    if(Object.prototype.hasOwnProperty.call(SPECIAL,key)) return SPECIAL[key];
+    var weekday=new Date(Date.UTC(y,mo-1,d)).getUTCDay();
+    return (weekday>=1&&weekday<=5)?[OPEN_MIN,CLOSE_MIN]:null;
+  }
+  // Próximo dia com abertura depois de hoje (pula fins de semana e feriados)
+  function nextOpening(now){
+    for(var offset=1;offset<=14;offset++){
+      var date=new Date(Date.UTC(now.y,now.mo-1,now.d+offset));
+      var y=date.getUTCFullYear(), mo=date.getUTCMonth()+1, d=date.getUTCDate();
+      var sched=scheduleFor(y,mo,d);
+      if(sched) return {weekday:date.getUTCDay(), d:d, mo:mo, open:sched[0]};
+    }
+    return null;
+  }
   function spNow(){
     try{
-      var parts = new Intl.DateTimeFormat('en-US',{timeZone:'America/Sao_Paulo',weekday:'short',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(new Date());
+      var parts = new Intl.DateTimeFormat('en-US',{timeZone:'America/Sao_Paulo',weekday:'short',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(new Date());
       var map={}; parts.forEach(function(p){map[p.type]=p.value;});
       var days={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6};
       var h=parseInt(map.hour,10)%24, m=parseInt(map.minute,10);
-      return {day:days[map.weekday], mins:h*60+m, h:h, m:m};
+      return {day:days[map.weekday], mins:h*60+m, h:h, m:m,
+              y:parseInt(map.year,10), mo:parseInt(map.month,10), d:parseInt(map.day,10)};
     }catch(e){
-      var d=new Date(); return {day:d.getDay(), mins:d.getHours()*60+d.getMinutes(), h:d.getHours(), m:d.getMinutes()};
+      var d=new Date(); return {day:d.getDay(), mins:d.getHours()*60+d.getMinutes(), h:d.getHours(), m:d.getMinutes(),
+                                y:d.getFullYear(), mo:d.getMonth()+1, d:d.getDate()};
     }
   }
   function fmt(mins){var h=Math.floor(mins/60),m=mins%60;return (h<10?'0':'')+h+'h'+(m<10?'0':'')+m;}
@@ -615,15 +643,49 @@
     var text=document.getElementById('statusText');
     var hint=document.getElementById('hoursHint');
     var isWeekday=now.day>=1&&now.day<=5;
-    var open=isWeekday&&now.mins>=OPEN_MIN&&now.mins<CLOSE_MIN;
+    var isSpecial=Object.prototype.hasOwnProperty.call(SPECIAL,dateKey(now.y,now.mo,now.d));
+    var sched=scheduleFor(now.y,now.mo,now.d);
+    var open=!!sched&&now.mins>=sched[0]&&now.mins<sched[1];
     pill.classList.remove('open','closed');
     if(open){
       pill.classList.add('open');
-      text.textContent='Aberto agora · fecha às '+fmt(CLOSE_MIN);
-      hint.textContent='Estamos abertos hoje até às '+fmt(CLOSE_MIN)+'.';
+      text.textContent='Aberto agora · fecha às '+fmt(sched[1]);
+      hint.textContent='Estamos abertos hoje até às '+fmt(sched[1])+(isSpecial?' (horário especial de fim de ano)':'')+'.';
     }else{
       pill.classList.add('closed');
-      if(isWeekday&&now.mins<OPEN_MIN){
+      if(isSpecial&&sched&&now.mins<sched[0]){
+        text.textContent='Fechado agora · abre hoje às '+fmt(sched[0])+' e fecha às '+fmt(sched[1]);
+        hint.textContent='Abrimos hoje às '+fmt(sched[0])+' e fechamos às '+fmt(sched[1])+' (horário especial de fim de ano).';
+      }else if(isSpecial){
+        var next=nextOpening(now);
+        var shortDay=['domingo','segunda','terça','quarta','quinta','sexta','sábado'][next.weekday];
+        var longDay=['domingo','segunda-feira','terça-feira','quarta-feira','quinta-feira','sexta-feira','sábado'][next.weekday];
+        var nextDate=pad(next.d)+'/'+pad(next.mo);
+        if(now.y===2026&&now.mo===12&&now.d===25){
+          // Natal: aviso de fechado com saudação e arvorezinha discreta
+          // nas cores da Baboo (azul-marinho e dourado, vermelho só nos enfeites)
+          text.textContent='Fechado hoje · Feliz Natal';
+          var deco=document.createElement('span');
+          deco.setAttribute('aria-hidden','true');
+          deco.style.cssText='display:inline-flex;vertical-align:-3px;margin-left:7px';
+          deco.innerHTML='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">'
+            +'<path d="M12 .8l.7 1.5 1.6.2-1.2 1.1.3 1.6-1.4-.8-1.4.8.3-1.6L9.7 2.5l1.6-.2L12 .8Z" fill="#d99a16"/>'
+            +'<path d="M12 4.6l4.2 5.2h-2.5L18 15H6l4.3-5.2H7.8L12 4.6Z" fill="#1d4466"/>'
+            +'<rect x="11" y="15" width="2" height="3.4" rx=".6" fill="#a9822f"/>'
+            +'<circle cx="10" cy="11.4" r="1.05" fill="#c0392b"/>'
+            +'<circle cx="14.1" cy="13.2" r="1.05" fill="#d99a16"/>'
+            +'<circle cx="12" cy="8.6" r=".95" fill="#d99a16"/>'
+            +'</svg>';
+          text.appendChild(deco);
+          hint.textContent='Feliz Natal! Hoje estamos fechados para celebrar com a família. Voltamos na segunda-feira ('+nextDate+'), às '+fmt(next.open)+'.';
+        }else{
+          text.textContent=(sched?'Fechado agora':'Fechado hoje')+' · abre '+shortDay+' ('+nextDate+') às '+fmt(next.open);
+          hint.textContent=(sched
+            ? 'Hoje fechamos às '+fmt(sched[1])+' (horário especial de fim de ano). '
+            : 'Hoje estamos fechados (horário especial de fim de ano). ')
+            +'Voltamos '+((next.weekday===0||next.weekday===6)?'no ':'na ')+longDay+' ('+nextDate+'), às '+fmt(next.open)+'.';
+        }
+      }else if(isWeekday&&now.mins<OPEN_MIN){
         text.textContent='Fechado agora · abre hoje às '+fmt(OPEN_MIN);
         hint.textContent='Abrimos hoje às '+fmt(OPEN_MIN)+'.';
       }else if(now.day===5&&now.mins>=CLOSE_MIN){
